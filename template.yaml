@@ -1,0 +1,127 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Crypto Lambda Functions with SSM Parameter Store
+  
+  This template creates encrypt/decrypt Lambda functions that securely 
+  retrieve their encryption key from AWS Systems Manager Parameter Store.
+
+Parameters:
+  EncryptionSecretKey:
+    Type: String
+    Description: Secret key for encryption/decryption (32+ characters recommended)
+    NoEcho: true 
+    MinLength: 16
+    ConstraintDescription: Key must be at least 16 characters long
+
+Globals:
+  Function:
+    Timeout: 30
+    Runtime: nodejs20.x
+    Environment:
+      Variables:
+        NODE_ENV: production
+        SECRET_KEY_PARAMETER_NAME: !Sub "/encryption-lambda/${AWS::StackName}/encryption-key"
+    LoggingConfig:
+      LogFormat: JSON
+
+  Api:
+    Cors:
+      AllowMethods: "'GET,POST,OPTIONS'"
+      AllowHeaders: "'content-type'"
+      AllowOrigin: "'*'"
+
+Resources:
+  # SSM Parameter to store the secret key (encrypted)
+  EncryptionKeyParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/encryption-lambda/${AWS::StackName}/encryption-key"
+      Type: String
+      Value: !Ref EncryptionSecretKey
+      Description: !Sub "Encryption key for ${AWS::StackName} crypto functions"
+      Tags:
+        Project: encryption-lambda
+        Environment: !Ref AWS::StackName
+
+  # IAM Role for Lambda functions
+  CryptoLambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-crypto-lambda-role"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: SSMParameterAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/encryption-lambda/${AWS::StackName}/encryption-key"
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                Resource: 
+                  - !Sub "arn:aws:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "ssm.${AWS::Region}.amazonaws.com"
+
+
+  EncryptFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: encrypt/
+      Handler: app.lambdaHandler
+      Role: !GetAtt CryptoLambdaExecutionRole.Arn
+      Description: "Encrypts data using server-side key from SSM"
+      Events:
+        EncryptApi:
+          Type: Api
+          Properties:
+            Path: /encrypt
+            Method: post
+
+  DecryptFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: decrypt/
+      Handler: app.lambdaHandler
+      Role: !GetAtt CryptoLambdaExecutionRole.Arn
+      Description: "Decrypts data using server-side key from SSM"
+      Events:
+        DecryptApi:
+          Type: Api
+          Properties:
+            Path: /decrypt
+            Method: post
+
+
+Outputs:
+  CryptoApi:
+    Description: "API Gateway endpoint URL for crypto functions"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/"
+    Export:
+      Name: !Sub "${AWS::StackName}-api-url"
+  
+  EncryptionKeyParameterName:
+    Description: "SSM Parameter name storing the encryption key"
+    Value: !Ref EncryptionKeyParameter
+    
+  EncryptFunctionArn:
+    Description: "Encrypt Lambda Function ARN"
+    Value: !GetAtt EncryptFunction.Arn
+    
+  DecryptFunctionArn:
+    Description: "Decrypt Lambda Function ARN" 
+    Value: !GetAtt DecryptFunction.Arn

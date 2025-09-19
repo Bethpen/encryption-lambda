@@ -1,0 +1,14 @@
+{
+    "name": "encrypt-function",
+    "version": "1.0.0",
+    "description": "Lambda function for encryption",
+    "main": "app.js",
+    "scripts": {
+        "test": "echo \"Error: no test specified\" && exit 1"
+    },
+    "dependencies": {
+        "@aws-sdk/client-ssm": "^3.891.0"
+    },
+    "author": "",
+    "license": "MIT"
+}
